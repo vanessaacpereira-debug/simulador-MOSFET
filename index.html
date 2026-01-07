@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="pt-pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MOSFET - Princípio de funcionamento</title>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: #1e293b;
+            --text-color: #f8fafc;
+            --gate-color: #c084fc;
+            --source-drain: #60a5fa;
+            --channel-color: #38bdf8;
+            --oxide-color: #94a3b8;
+            --danger: #fb7185;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        .container {
+            background-color: var(--card-bg);
+            padding: 2rem;
+            border-radius: 1rem;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+            text-align: center;
+            width: 90%;
+            max-width: 850px;
+        }
+
+        canvas {
+            background: #000;
+            border-radius: 0.5rem;
+            width: 100%;
+            height: auto;
+        }
+
+        .controls {
+            margin-top: 1.5rem;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.5rem;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .stats {
+            display: flex;
+            justify-content: space-around;
+            margin-top: 1rem;
+            padding: 0.7rem;
+            background: rgba(0,0,0,0.2);
+            border-radius: 0.5rem;
+        }
+
+        .stat-item b { color: var(--channel-color); font-size: 1.1rem; }
+        .stat-item span { display: block; font-size: 0.75rem; opacity: 0.7; text-transform: uppercase; }
+
+        .description {
+            margin-top: 1rem;
+            font-size: 0.9rem;
+            line-height: 1.5;
+            color: #94a3b8;
+            text-align: left;
+            border-left: 4px solid var(--gate-color);
+            padding-left: 1rem;
+        }
+
+        input[type="range"] { cursor: pointer; width: 100%; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>MOSFET: Princípio de funcionamento</h1>
+    
+    <canvas id="mosfetCanvas"></canvas>
+
+    <div class="stats">
+        <div class="stat-item">
+            <span>Vgs - Vth (Efetivo)</span>
+            <b id="vovVal">0 V</b>
+        </div>
+        <div class="stat-item">
+            <span>Vds (Dreno)</span>
+            <b id="vdsVal">0 V</b>
+        </div>
+        <div class="stat-item">
+            <span>Estado do Transistor</span>
+            <b id="statusLabel">Corte</b>
+        </div>
+    </div>
+
+    <div class="controls">
+        <div class="control-group">
+            <label>Controle de Porta (Vgs)</label>
+            <input type="range" id="gateControl" min="0" max="100" value="50">
+        </div>
+        <div class="control-group">
+            <label>Controle de Dreno (Vds)</label>
+            <input type="range" id="dsControl" min="0" max="100" value="10">
+        </div>
+    </div>
+
+    <p class="description">
+        <b>Região Linear:</b> Enquanto Vds < Vgs - Vth, o canal existe em toda a extensão.<br>
+        <b>Pinch-off:</b> Quando Vds = Vgs - Vth, o canal é estrangulado no dreno. <br>
+        <b>Saturação:</b> Se Vds aumentar mais, o ponto de pinch-off desloca-se ligeiramente para a esquerda, mas a corrente Ids estabiliza.
+    </p>
+</div>
+
+<script>
+    const canvas = document.getElementById('mosfetCanvas');
+    const ctx = canvas.getContext('2d');
+    const gateControl = document.getElementById('gateControl');
+    const dsControl = document.getElementById('dsControl');
+    
+    canvas.width = 800;
+    canvas.height = 400;
+
+    let particles = [];
+    const MAX_PARTICLES = 350;
+    const V_TH = 30; // Tensão de limiar simulada
+
+    class Electron {
+        constructor() {
+            this.reset();
+        }
+
+        reset() {
+            this.x = 100 + Math.random() * 80;
+            this.y = 140 + Math.random() * 100;
+            this.speed = 2 + Math.random() * 2;
+            this.active = true;
+        }
+
+        update(vgs, vds) {
+            if (vgs < V_TH) {
+                this.x += (Math.random() - 0.5);
+                this.y += (Math.random() - 0.5);
+                if (Math.random() > 0.98) this.active = false;
+                return;
+            }
+
+            const v_ov = vgs - V_TH; // Overdrive voltage
+            const hSource = 5 + (v_ov / 70) * 40;
+            
+            // Pinch-off logic: thickness at drain depends on Vds vs Vgs-Vth
+            const hDrain = Math.max(0, hSource - (vds / 70) * 45);
+            
+            // Drift velocity increases with Vds
+            let driftSpeed = (vds / 25) + 1;
+
+            if (this.x < 200) { // Source region
+                this.x += driftSpeed;
+                const targetY = 130 + hSource/2;
+                this.y += (targetY - this.y) * 0.1;
+            } 
+            else if (this.x >= 200 && this.x <= 600) { // Channel
+                this.x += driftSpeed;
+                // Transition height based on X
+                const ratio = (this.x - 200) / 400;
+                const currentMaxH = hSource + (hDrain - hSource) * ratio;
+                
+                // Keep inside channel
+                if (this.y < 130) this.y = 130;
+                if (this.y > 130 + currentMaxH) this.y = 130 + currentMaxH;
+                
+                // After pinch-off point (if vds is high), electrons jump to drain
+                if (currentMaxH <= 1) {
+                    this.x += 5; // Fast drift through depletion
+                    this.y = 130 + (Math.random() * 2);
+                }
+            }
+            else { // Drain region
+                this.x += driftSpeed * 1.5;
+                if (this.x > 700) this.active = false;
+            }
+        }
+
+        draw() {
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, 2, 0, Math.PI * 2);
+            ctx.fillStyle = "#38bdf8";
+            ctx.fill();
+        }
+    }
+
+    function drawStructure(vgs, vds) {
+        // P-Substrate
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(100, 130, 600, 200);
+        
+        // N+ Regions
+        ctx.fillStyle = '#60a5fa22';
+        ctx.strokeStyle = '#60a5fa';
+        ctx.lineWidth = 2;
+        ctx.fillRect(100, 130, 100, 120); ctx.strokeRect(100, 130, 100, 120);
+        ctx.fillRect(600, 130, 100, 120); ctx.strokeRect(600, 130, 100, 120);
+        
+        ctx.fillStyle = '#60a5fa';
+        ctx.fillText("SOURCE (N+)", 110, 270);
+        ctx.fillText("DRAIN (N+)", 620, 270);
+
+        // Oxide
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(200, 115, 400, 15);
+        
+        // Gate
+        ctx.fillStyle = '#c084fc';
+        ctx.fillRect(200, 80, 400, 35);
+        ctx.fillText("GATE (PORTA)", 360, 70);
+
+        // Channel with accurate Pinch-off
+        if (vgs > V_TH) {
+            const v_ov = vgs - V_TH;
+            const hSource = 8 + (v_ov / 70) * 35;
+            
+            // The pinch-off happens exactly when Vds = Vgs - Vth
+            // In our scale, let's normalize:
+            const saturationVds = v_ov; 
+            const isSaturated = vds >= saturationVds;
+            
+            // hDrain goes to 0 when Vds matches V_ov
+            const hDrain = Math.max(0, hSource * (1 - vds/saturationVds));
+
+            ctx.beginPath();
+            ctx.moveTo(200, 130);
+            ctx.lineTo(600, 130);
+            
+            if (isSaturated) {
+                // Find where the channel actually pinches off (Pinch-off point)
+                const pinchPointX = 200 + 400 * (saturationVds / vds);
+                ctx.lineTo(pinchPointX, 130);
+                ctx.lineTo(200, 130 + hSource);
+                
+                // Visual Pinch-off Marker
+                ctx.fillStyle = "rgba(251, 113, 133, 0.4)";
+                ctx.fillRect(pinchPointX, 130, 600 - pinchPointX, 10);
+                ctx.fillStyle = "#fb7185";
+                ctx.fillText("PINCH-OFF", pinchPointX - 20, 155);
+            } else {
+                ctx.lineTo(600, 130 + hDrain);
+                ctx.lineTo(200, 130 + hSource);
+            }
+            
+            ctx.closePath();
+            const grad = ctx.createLinearGradient(200, 0, 600, 0);
+            grad.addColorStop(0, "rgba(56, 189, 248, 0.7)");
+            grad.addColorStop(1, "rgba(56, 189, 248, 0.1)");
+            ctx.fillStyle = grad;
+            ctx.fill();
+        }
+
+        // Terminals
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(400, 80); ctx.lineTo(400, 30); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(150, 250); ctx.lineTo(150, 360); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(650, 250); ctx.lineTo(650, 360); ctx.stroke();
+    }
+
+    function animate() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        const vgs = parseInt(gateControl.value);
+        const vds = parseInt(dsControl.value);
+        const v_ov = Math.max(0, vgs - V_TH);
+        
+        drawStructure(vgs, vds);
+
+        // Stats Update
+        document.getElementById('vovVal').innerText = `${(v_ov * 0.1).toFixed(1)} V`;
+        document.getElementById('vdsVal').innerText = `${(vds * 0.1).toFixed(1)} V`;
+        
+        const status = document.getElementById('statusLabel');
+        if (vgs < V_TH) {
+            status.innerText = "Corte (OFF)";
+            status.style.color = "#ef4444";
+            document.getElementById('idVal'); // Reference for consistency
+        } else if (vds >= v_ov) {
+            status.innerText = "Saturação (Pinch-off)";
+            status.style.color = "#4ade80";
+        } else {
+            status.innerText = "Região Linear (Triodo)";
+            status.style.color = "#fbbf24";
+        }
+
+        // Particle logic
+        if (vgs >= V_TH && vds > 2) {
+            // Current Id formula simulation
+            const id_linear = (v_ov * vds - 0.5 * vds * vds);
+            const id_sat = 0.5 * v_ov * v_ov;
+            const flow = vds < v_ov ? id_linear : id_sat;
+            
+            if (Math.random() < (flow / 2000)) {
+                if (particles.length < MAX_PARTICLES) particles.push(new Electron());
+            }
+        }
+
+        particles = particles.filter(p => p.active);
+        particles.forEach(p => {
+            p.update(vgs, vds);
+            p.draw();
+        });
+
+        requestAnimationFrame(animate);
+    }
+
+    animate();
+</script>
+
+</body>
+</html>
